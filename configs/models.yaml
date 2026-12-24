@@ -1,0 +1,83 @@
+# Matched ESM-2 & Bidirectional Mamba-1 model scale ladder (non-embedding N matched within <=3%).
+# Exact counts are verified by `scaling_study.models.flops` and `tests/test_param_matching.py`.
+vocab_size: 33
+
+defaults:
+  esm2:
+    ffn_type: gelu            # gelu (canonical ESM-2, 4*d) | swiglu (round64(8/3*d))
+    norm_eps: 1.0e-5
+    rope_base: 10000.0
+    tie_embeddings: true
+  bimamba1:
+    block_type: pure          # pure (expand=2, no MLP) | hybrid (expand=1 + matched MLP) | shared (BiMamba-S)
+    d_state: 16
+    d_conv: 4
+    expand: 2
+    norm_eps: 1.0e-5
+    tie_embeddings: true
+
+scales:
+  S1:
+    target_params_m: 1.2
+    d_model: 128
+    esm2:
+      n_layers: 6
+      n_heads: 4
+    bimamba1:
+      n_layers: 5
+  S2:
+    target_params_m: 3.6
+    d_model: 192
+    esm2:
+      n_layers: 8
+      n_heads: 3
+    bimamba1:
+      n_layers: 7
+  S3:
+    target_params_m: 8.0
+    d_model: 256
+    esm2:
+      n_layers: 10
+      n_heads: 4
+    bimamba1:
+      n_layers: 9
+  S4:
+    target_params_m: 18.0
+    d_model: 384
+    esm2:
+      n_layers: 10
+      n_heads: 6
+    bimamba1:
+      n_layers: 9
+  S5:
+    target_params_m: 35.0
+    d_model: 512
+    esm2:
+      n_layers: 11
+      n_heads: 8
+    bimamba1:
+      n_layers: 10
+  S6:
+    target_params_m: 70.0
+    d_model: 640
+    esm2:
+      n_layers: 14
+      n_heads: 10
+    bimamba1:
+      n_layers: 13
+  S7:
+    target_params_m: 150.0
+    d_model: 768
+    esm2:
+      n_layers: 21
+      n_heads: 12
+    bimamba1:
+      n_layers: 20
+  S8:
+    target_params_m: 300.0
+    d_model: 1024
+    esm2:
+      n_layers: 24
+      n_heads: 16
+    bimamba1:
+      n_layers: 22

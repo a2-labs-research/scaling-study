@@ -1,0 +1,44 @@
+# Configurable data roots ($DATA_ROOT expanded at runtime, defaults to /home/dev/data).
+data_root: "${DATA_ROOT:-/home/dev/data}"
+partitions_root: "./partitions"
+
+corpora:
+  uniref50:
+    format: fasta_gz
+    path: "${DATA_ROOT:-/home/dev/data}/uniref50/uniref50.fasta.gz"
+  omg_prot50:
+    format: parquet_glob
+    path: "${DATA_ROOT:-/home/dev/data}/omg/prot50/train-*.parquet"
+    id_column: id
+    seq_column: sequence
+
+filtering:
+  min_len_aa: 32
+  max_len_aa: 1022
+  extrap_min_len_aa: 1025
+  extrap_max_len_aa: 2048
+  max_unknown_frac: 0.05
+
+splits:
+  seed: 42
+  val_size_per_corpus: 10000
+  extrap_size_per_corpus: 2000
+  length_buckets:
+    - [32, 128]
+    - [128, 256]
+    - [256, 512]
+    - [512, 1022]
+
+decontamination:
+  min_substring_len: 20
+  mmseqs_sensitivity: 7.5
+  mmseqs_evalue: 1.0e-3
+  mmseqs_max_seqs: 10000
+  l3_min_seq_id: 0.30
+  l3_min_cov: 0.80
+  l4_min_seq_id: 0.80
+  l4_min_aln_len: 30
+
+partitions:
+  tokens_per_partition: 100000000   # 100M tokens per immutable partition
+  shuffle_seed: 1337

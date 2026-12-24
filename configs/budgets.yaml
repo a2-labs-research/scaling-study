@@ -1,0 +1,71 @@
+# Hardware-agnostic fixed-compute IsoFLOP ladder.
+# Any contiguous 4-5 tier slice can be launched depending on total available compute.
+training:
+  mask_prob: 0.15
+  mask_token_prob: 0.80
+  random_token_prob: 0.10
+  unchanged_prob: 0.10
+  optimizer: adamw
+  beta1: 0.9
+  beta2: 0.95
+  eps: 1.0e-8
+  weight_decay: 0.01
+  grad_clip: 1.0
+  warmup_frac: 0.05
+  min_lr_ratio: 0.10
+  default_lr: 1.0e-3
+  precision: bf16
+  log_interval_steps: 50
+  val_interval_frac: 0.10
+  val_subset_seqs: 2000
+  seeds_grid: [0]
+  seeds_optimum: [0, 1, 2]
+
+lr_calibration:
+  budget_tier: C1
+  scales: [S2, S4]
+  lrs: [3.0e-4, 6.0e-4, 1.0e-3, 2.0e-3, 3.0e-3]
+
+budgets:
+  C0:
+    flops: 1.0e+15
+    scales: [S1, S2, S3]
+    global_batch_tokens: 65536
+    pack_max_tokens: 2048
+    role: calibration_smoke
+  C1:
+    flops: 3.0e+15
+    scales: [S1, S2, S3, S4]
+    global_batch_tokens: 65536
+    pack_max_tokens: 2048
+    role: isoflop_anchor
+  C2:
+    flops: 1.0e+16
+    scales: [S1, S2, S3, S4, S5]
+    global_batch_tokens: 65536
+    pack_max_tokens: 2048
+    role: isoflop_tier
+  C3:
+    flops: 3.0e+16
+    scales: [S2, S3, S4, S5, S6]
+    global_batch_tokens: 65536
+    pack_max_tokens: 2048
+    role: isoflop_tier
+  C4:
+    flops: 1.0e+17
+    scales: [S3, S4, S5, S6]
+    global_batch_tokens: 65536
+    pack_max_tokens: 2048
+    role: isoflop_tier
+  C5:
+    flops: 3.0e+17
+    scales: [S4, S5, S6, S7]
+    global_batch_tokens: 131072
+    pack_max_tokens: 4096
+    role: extended_frontier
+  C6:
+    flops: 1.0e+18
+    scales: [S5, S6, S7, S8]
+    global_batch_tokens: 262144
+    pack_max_tokens: 4096
+    role: large_frontier

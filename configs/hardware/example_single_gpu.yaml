@@ -1,0 +1,7 @@
+# Example hardware execution profile (purely runtime knobs; mathematically invariant to global_batch_tokens).
+device: cuda
+microbatch_packs: 4
+activation_checkpointing: false
+compile: false
+num_workers: 2
+pin_memory: true
