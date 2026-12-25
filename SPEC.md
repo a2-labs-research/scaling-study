@@ -15,8 +15,6 @@ This study measures the **compute-optimal scaling behavior** of **Bidirectional 
 ### Primary Research Questions (Phase 1 — MLM Scaling)
 1. **IsoFLOP Pareto Frontier:** At fixed training FLOPs $C$, which architecture achieves lower held-out MLM cross-entropy loss $L^*(C)$, and how do their scaling exponents $(\alpha, a, b)$ differ in $L^*(C) = L_\infty + A C^{-\alpha}$, $N^*(C) \propto C^a$, and $D^*(C) \propto C^b$?
 2. **Corpus & Sequence-Entropy Interaction (UniRef50 vs. OMG):** Does architectural advantage shift between curated reference clusters (**UniRef50**) and higher-diversity metagenomic proteins (**OMG_prot50**), including cross-domain evaluation (train on UniRef50 $\to$ evaluate on OMG_prot50, and vice versa)?
-3. **FLOPs vs. Wall-Clock Efficiency:** How does the theoretical FLOP-matched comparison compare against a **wall-clock accelerator-hour** comparison when both architectures are run on identical hardware?
-4. **Sequence-Length Scaling:** How does held-out MLM loss diverge across sequence-length buckets (up to 1,024 tokens in Phase 1; OOD length extrapolation `1024–2048`; and multi-protein contigs up to 4,096–8,192+ tokens in optional Phase 2)?
 
 *(Downstream biological evaluations — e.g., TAPE, DGEB, Pfam, contact prediction — are deferred to a follow-up phase; Phase 1 records immutable training-partition sequence ledgers so any downstream eval set can be strictly filtered against the exact sequences seen by each checkpoint.)*
 
