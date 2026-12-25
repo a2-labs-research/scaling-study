@@ -1,10 +1,10 @@
 # Scaling Study Specification: Bidirectional Mamba-1 vs. ESM-2 at Fixed Compute Budgets
 
 > [!NOTE]
-> **Status:** Draft Specification (Fresh Project, Hardware-Agnostic)  
-> **Target Repository:** [`a2-labs-research/scaling-study`](https://github.com/a2-labs-research/scaling-study)  
+> **Status:** Draft Specification (Tailored for Mac Studio — Apple M5 Ultra)  
+> **Target Repository:** [`a2-labs-research/scaling-study`](https://github.com/a2-labs-research/scaling-study) (cloned at `/Users/keyanazbijari-studio/Projects/scaling-study`)  
 > **Primary Scope (Phase 1):** Masked Language Modeling (MLM) loss & IsoFLOP scaling laws on **UniRef50** & **OMG (`OMG_prot50`)**, with full training-partition provenance tracking so any future downstream eval sets can be filtered cleanly.  
-> **Core Comparison:** Bidirectional Mamba-1 vs. ESM-2 (Pre-LN RoPE Transformer) under matched training FLOP budgets
+> **Core Comparison:** Bidirectional Mamba-1 vs. ESM-2 (Pre-LN RoPE Transformer) under matched training FLOP budgets on Apple M5 Ultra (Metal 4)
 
 ---
 
@@ -63,25 +63,44 @@ flowchart LR
 
 ---
 
-## 3. Hardware-Agnostic Execution Contract
+## 3. Target Hardware (Mac Studio — Apple M5 Ultra) & Execution Contract
 
-To ensure results remain scientifically comparable regardless of the underlying accelerator(s) (single GPU, multi-GPU node, or cluster):
+This study is configured to run natively on the local **Mac Studio (`Mac17,15`)**:
 
-- **Execution Invariance:** Global batch size in tokens ($B_{\text{tok}}$), sequence order, masking RNG stream, and precision rules are fixed per experiment config. Microbatch size, gradient accumulation steps, activation checkpointing, and data-parallel world size (`DDP`/`FSDP`) are purely runtime execution knobs chosen to saturate whatever accelerator is available without changing the effective optimization trajectory.
-- **Precision Contract:** BF16 mixed precision for forward/backward matmuls and scans, with FP32 master weights, FP32 normalization layers, and FP32 SSM parameters (`A_log`, `D`, `dt_proj.bias`) for numerical stability.
-- **Streaming Data Footprint:** Datasets are stored as memory-mapped `uint8` token arrays + `uint64` offset indices (~1 byte/token), avoiding full-dataset RAM loading on any host.
-- **Checkpoint Policy:** Retain full optimizer state only for active/resumable runs; archive completed runs as weights-only BF16 checkpoints plus full JSONL telemetry.
+| Component | Specification |
+| :--- | :--- |
+| **Host** | Mac Studio (`Mac17,15`, `KeyansMacStudio.lan`) |
+| **SoC** | **Apple M5 Ultra** |
+| **CPU** | **30 cores** (10 Super + 20 Performance) |
+| **GPU** | **64-core Apple M5 Ultra GPU** (Metal 4) |
+| **Unified Memory** | **256 GB** unified memory (shared CPU/GPU address space) |
+| **Storage** | 926 GiB internal NVMe SSD (**676 GiB free**; `/Users/keyanazbijari-studio/data/omg/` pre-staged) |
+| **OS & Toolchain** | macOS 27.2.1 (Build 26B131), `uv 0.13.8`, Python `3.12.16` (`aarch64-apple-darwin`), Homebrew |
+
+### Execution Contract on Apple M5 Ultra
+- **Single-Host Execution Invariance:** Global batch size in tokens ($B_{\text{tok}}$), sequence order, masking RNG stream, and precision rules are fixed per experiment config. All runs execute on the single 64-core M5 Ultra GPU using microbatching + gradient accumulation (no `DDP`/`FSDP` overhead).
+- **Apple Silicon / Metal 4 Backend (No CUDA Dependencies):** CUDA-only packages (`flash-attn`, `mamba-ssm`, `causal-conv1d`) are not available on macOS. Training uses **Metal 4** via **PyTorch MPS** or **MLX** (with custom Metal kernels / parallel scan for BiMamba-1 and block-diagonal SDPA for ESM-2; see Section 5).
+- **Unified Memory Exploitation (256 GB):**
+  - Zero host-to-device staging copies (`pin_memory: false`).
+  - Large microbatches and full-scale models (`S1–S6`, and up to `S8` 300M) fit comfortably in unified memory **without activation checkpointing** for `S1–S6` (optional only at `S7–S8` or Phase 2 long contexts $L \ge 4096$).
+  - Memory-mapped `uint8` token arrays + `uint64` offset indices (~1 byte/token) stay hot in the macOS page cache with negligible I/O overhead.
+- **CPU Parallelism (30 Cores):** Data preprocessing, SHA-256 deduplication, Parquet partition building, and MMseqs2 decontamination run across up to 24–30 CPU threads (`--threads 24` to leave headroom for system responsiveness; `mmseqs2` installed via Homebrew/ARM64 binary).
+- **Precision Contract:** BF16 mixed precision on Metal 4 for forward/backward matmuls and scans, with FP32 master weights, FP32 normalization layers, and FP32 SSM parameters (`A_log`, `D`, `dt_proj.bias`) for numerical stability.
+- **Storage & Checkpoint Policy (676 GiB Free Budget):** Retain full optimizer state only for the active/resumable run; archive completed runs as weights-only BF16 checkpoints plus full JSONL telemetry so the entire Phase 1 sweep + datasets + partitions stay well within the 676 GiB free envelope.
 - **Dual Compute Reporting:**
-  1. **Primary axis (hardware-independent):** Exact model training FLOPs $C$ (excluding activation-checkpointing recomputation).
-  2. **Secondary axis (hardware-dependent, paired):** Wall-clock accelerator-hours, strictly compared only across runs executed on identical hardware, driver/CUDA/PyTorch versions, and precision settings (always logged alongside achieved MFU and tokens/sec).
+  1. **Primary axis (hardware-independent):** Exact model training FLOPs $C$ (excluding any activation-checkpointing recomputation).
+  2. **Secondary axis (hardware-dependent, paired):** Wall-clock **M5 Ultra GPU-hours**, strictly compared across paired runs executed under identical macOS (`27.2.1`), Metal 4, and PyTorch/MLX versions (logged alongside achieved throughput in tokens/sec and unified memory usage).
 
 ---
 
 ## 4. Datasets, Partition Provenance & Decontamination
 
-### 4.1 Data Sources (Configurable via `$DATA_ROOT`)
+### 4.1 Data Sources (Mac Studio Local `$DATA_ROOT = /Users/keyanazbijari-studio/data`)
+- **Pre-Staged OMG Database (Already on Disk):**
+  - `/Users/keyanazbijari-studio/data/omg/pool.sqlite` (**109 GB**, MGnify + IMG `parents`/`records`/`segments` SQLite store)
+  - `/Users/keyanazbijari-studio/data/omg/pools/` (**2.7 GB**, frozen OMG parquet shards `records_0..6.parquet` + `receipt.json`)
+- **OMG_prot50 (Parquet Shards):** `$DATA_ROOT/omg/prot50/train-*.parquet` (`tattabio/OMG_prot50`, Parquet columns `['id', 'sequence']`, or exported directly from the local OMG store).
 - **UniRef50:** `$DATA_ROOT/uniref50/uniref50.fasta.gz` (FASTA).
-- **OMG_prot50:** `$DATA_ROOT/omg/prot50/train-*.parquet` (`tattabio/OMG_prot50`, Parquet columns `['id', 'sequence']`).
 - **OMG Contigs (Optional Phase 2 — Long-Context):** `$DATA_ROOT/omg/contigs/train-*.parquet` (`tattabio/OMG`, multi-gene genomic contigs).
 - **Deferred Downstream Eval Suites (Phase 3+):** `$DATA_ROOT/evals/{tape,dgeb}`, `$DATA_ROOT/pfam`, or any future benchmark added later.
 
@@ -137,7 +156,7 @@ Both architectures share identical:
 
 ### 5.1 ESM-2 Architecture (Transformer Baseline)
 - Pre-LayerNorm residual blocks: `x = x + Attention(LN(x))` followed by `x = x + FFN(LN(x))`.
-- Multi-Head Self-Attention with **RoPE** on Q/K (with per-sequence position IDs resetting to `0 .. L_i - 1` at every packed sequence boundary), head dimension $d_{\text{head}} = 64$ (or 32 at micro-scale), computed over the **packed sequence batch** using varlen / block-diagonal attention (`flash_attn_varlen_func` or PyTorch `FlexAttention`/block-diagonal SDPA) keyed by `cu_seqlens` so attention never crosses sequence boundaries.
+- Multi-Head Self-Attention with **RoPE** on Q/K (with per-sequence position IDs resetting to `0 .. L_i - 1` at every packed sequence boundary), head dimension $d_{\text{head}} = 64$ (or 32 at micro-scale), computed over the **packed sequence batch** using Metal 4 block-diagonal SDPA (`torch.nn.functional.scaled_dot_product_attention` on MPS or `mx.fast.scaled_dot_product_attention` on MLX) keyed by `cu_seqlens` so attention never crosses sequence boundaries.
 - Feed-Forward Network: standard ESM-2 GELU MLP ($d_{\text{ff}} = 4 d_{\text{model}}$) or SwiGLU ($d_{\text{ff}} = \lfloor \frac{8}{3} d_{\text{model}} \rfloor_{64}$; see Section 12).
 
 ### 5.2 Bidirectional Mamba-1 Architecture
@@ -151,7 +170,7 @@ To ensure clean bidirectionality without hidden parameter inflation or cross-seq
 - **Packed Sequence Flipping & Boundary-Reset Procedure (Mandatory):**
   - Variable-length sequences are concatenated end-to-end into a flat packed 1D stream of length $T = \sum_{i=1}^{K} L_i$ accompanied by `cu_seqlens` (shape `(K + 1,)`) and `seq_idx` (shape `(1, T)`, integer ID per sequence; any optional trailing fill to fixed pack capacity $T_{\text{pack}}$ is marked with a sentinel mask and never attends or contributes loss).
   - **Reverse-Branch Flipping:** Construct a precomputed within-sequence segment-reversal involution `rev_idx` (reversing each valid slice `[cu_seqlens[i] : cu_seqlens[i+1]]` in place, so `rev_idx[rev_idx] == arange(T)`). The reverse branch gathers `x_rev = x[:, rev_idx]`, runs the SSM + depthwise conv over `x_rev` with the **same** `seq_idx` and `cu_seqlens`, and scatters back via `y_rev[:, rev_idx]`. Trailing pack padding (if any) stays at the tail and never leaks into the start of a reverse scan.
-  - **Strict Cross-Sequence Isolation:** Both the depthwise `causal_conv1d` (`d_conv = 4`) and the selective SSM recurrence ($h_t = \bar{A}_t h_{t-1} + \bar{B}_t x_t$) **must reset state to zero at every `seq_idx` boundary** in both forward and reverse passes (via native `seq_idx` support where available in `causal_conv1d` / scan kernels, or an explicit boundary-reset scan / zero-gated transition $\bar{A}_t \leftarrow 0$ at segment starts).
+  - **Strict Cross-Sequence Isolation & Metal 4 Kernel Strategy:** Both the depthwise `causal_conv1d` (`d_conv = 4`) and the selective SSM recurrence ($h_t = \bar{A}_t h_{t-1} + \bar{B}_t x_t$) **must reset state to zero at every `seq_idx` boundary** in both forward and reverse passes (zero-gated transition $\bar{A}_t \leftarrow 0$ and zeroed conv taps at segment starts). Because CUDA `mamba-ssm`/`causal-conv1d` are unavailable on macOS, the Mac Studio uses a **Metal 4 fused kernel** (via MLX custom Metal kernel or PyTorch MPS C++/Metal extension / associative parallel scan) for production throughput, validated against the pure-PyTorch reference fallback (`use_ref_kernels=True`).
   - **Mandatory Verification Gate:** Enforced by an automated unit test verifying that running packed multi-sequence batches `[seq_A, seq_B, ...]` yields identical forward outputs and backward gradients ($< 10^{-5}$ max abs diff in FP32) to running each sequence independently, with exact zero cross-sequence gradient flow ($\partial y_B / \partial x_A = 0$).
 - **Precision & Regularization Hygiene:** Keep `A_log`, `D`, and `dt_proj.bias` in FP32 with `weight_decay = 0.0`.
 
@@ -217,7 +236,7 @@ At each active tier $C_k$, sweep **5 model scales** bracketing the minimum valid
 5. **Reproducibility & Variance:**
    - Seed `0` across the full grid; replicate with seeds `{1, 2}` at the estimated IsoFLOP optimum $N^*(C)$ for each main budget tier to quantify run-to-run variance.
 6. **Telemetry & Exposure Logging:**
-   - **Step Telemetry (JSONL Every 50 Steps):** `step`, `tokens_seen`, `masked_tokens_seen`, `flops_cumulative`, `wall_clock_sec`, `train_loss`, `grad_norm`, `lr`, `peak_mem_mb`, `tokens_per_sec`, `mfu_est`, `padding_fraction`, `current_partition_id`, `partition_seq_cursor`, plus hardware/software metadata header.
+   - **Step Telemetry (JSONL Every 50 Steps):** `step`, `tokens_seen`, `masked_tokens_seen`, `flops_cumulative`, `wall_clock_sec`, `train_loss`, `grad_norm`, `lr`, `peak_metal_mem_mb`, `peak_rss_mb`, `tokens_per_sec`, `mfu_est`, `padding_fraction`, `current_partition_id`, `partition_seq_cursor`, plus Mac Studio hardware/macOS/Metal metadata header.
    - **Exposure Manifest (`exposure.json`):** Written at every checkpoint and run completion, recording the exact consumed partition IDs and ending sequence index so the model's exact training set can always be reconstructed.
    - **Validation Schedule:** Periodic validation every 10% of $C_{\text{target}}$ on a fixed 2,000-sequence subset; full 10,000-sequence validation + length-bucket breakdown at $C_{\text{target}}$.
 
@@ -267,7 +286,8 @@ scaling-study/
 │   ├── models.yaml                # S1..S8 matched ESM-2 & BiMamba-1 configs
 │   ├── budgets.yaml               # C0..C6 FLOP budgets & training hyperparams
 │   ├── data.yaml                  # Configurable $DATA_ROOT paths, partition size & filters
-│   └── hardware/                  # Optional runtime profiles (microbatch, grad_accum, ckpt, DDP)
+│   └── hardware/
+│       └── mac_studio_m5_ultra.yaml # M5 Ultra runtime profile (mps/mlx, pin_memory: false, microbatch, grad_accum)
 ├── src/scaling_study/
 │   ├── data/
 │   │   ├── tokenizer.py           # 33-token ESM-2 alphabet
@@ -319,4 +339,4 @@ scaling-study/
 3. **Target Compute Range:** Which contiguous slice of the `C1–C6` ladder ($3\times 10^{15}$ to $10^{18}$ FLOPs) should be the primary Phase 1 target?
 4. **Corpus Scope:** Run the full IsoFLOP grid symmetrically on **both** UniRef50 and OMG_prot50, or anchor the full grid on one corpus and run selected frontier tiers on the second?
 5. **Partition Granularity:** Is **100M tokens per immutable partition** a good default size for tracking training exposure?
-6. **Local Clone Path:** Clone `a2-labs-research/scaling-study` into `/home/dev/scaling-study` in WSL (or another path) when ready to scaffold?
+6. **Apple Silicon Execution Backend:** Run training on **PyTorch MPS** (keeping the existing PyTorch scaffold + adding a Metal/parallel-scan BiMamba-1 kernel) or port the training loop & models to **MLX** (native Metal 4 kernels and unified-memory execution on the 64-core M5 Ultra GPU)?

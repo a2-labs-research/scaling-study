@@ -10,15 +10,22 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "torch>=2.3.0",
-    "mamba-ssm>=2.2.0",
-    "causal-conv1d>=1.4.0",
     "numpy>=1.26.0",
     "pyarrow>=15.0.0",
     "pyyaml>=6.0",
     "scipy>=1.11.0",
+    "safetensors>=0.4.0",
+    "tqdm>=4.66.0",
 ]
 
 [project.optional-dependencies]
+apple = [
+    "mlx>=0.20.0; sys_platform == \"darwin\" and platform_machine == \"arm64\"",
+]
+cuda = [
+    "mamba-ssm>=2.2.0; sys_platform == \"linux\"",
+    "causal-conv1d>=1.4.0; sys_platform == \"linux\"",
+]
 dev = [
     "pytest>=8.0.0",
     "matplotlib>=3.8.0",
