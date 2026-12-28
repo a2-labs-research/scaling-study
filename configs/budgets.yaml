@@ -23,8 +23,8 @@ training:
 
 lr_calibration:
   budget_tier: C1
-  scales: [S2, S4]
-  lrs: [3.0e-4, 6.0e-4, 1.0e-3, 2.0e-3, 3.0e-3]
+  scales: [S1, S3]  # Capped at <=10M params (S1=1.2M, S3=8.0M)
+  lrs: [6.0e-4, 1.0e-3, 2.0e-3]
 
 budgets:
   C0:

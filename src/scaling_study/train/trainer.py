@@ -62,7 +62,7 @@ def run_fixed_flop_training(
     model = model.to(device)
     model.train()
 
-    use_bf16 = cfg.precision == "bf16" and device.type == "cuda"
+    use_bf16 = cfg.precision == "bf16" and device.type in ("cuda", "mps")
     optimizer = build_adamw(
         model,
         lr=cfg.lr,
@@ -83,7 +83,7 @@ def run_fixed_flop_training(
         "train_config": asdict(cfg),
         "platform": platform.platform(),
         "torch_version": torch.__version__,
-        "cuda_device": torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu",
+        "cuda_device": torch.cuda.get_device_name(device) if device.type == "cuda" else ("Apple Silicon MPS" if device.type == "mps" else "cpu"),
     }
     telemetry_fh = telemetry_path.open("w", encoding="utf-8")
     telemetry_fh.write(json.dumps(header) + "\n")
@@ -161,11 +161,12 @@ def run_fixed_flop_training(
 
             if step == 1 or step % cfg.log_interval_steps == 0 or flops_cumulative >= cfg.target_flops:
                 elapsed = max(time.perf_counter() - t0, 1e-6)
-                peak_mem_mb = (
-                    float(torch.cuda.max_memory_allocated(device) / (1024 * 1024))
-                    if device.type == "cuda"
-                    else 0.0
-                )
+                if device.type == "cuda":
+                    peak_mem_mb = float(torch.cuda.max_memory_allocated(device) / (1024 * 1024))
+                elif device.type == "mps":
+                    peak_mem_mb = float(torch.mps.current_allocated_memory() / (1024 * 1024))
+                else:
+                    peak_mem_mb = 0.0
                 row = {
                     "event": "train_step",
                     "step": step,

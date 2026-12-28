@@ -22,7 +22,7 @@ def evaluate_mlm_batches(
     """Compute exact masked-token-weighted MLM cross-entropy loss and perplexity over fixed batches."""
     model.eval()
     dev = torch.device(device)
-    amp_enabled = use_bf16 and dev.type == "cuda"
+    amp_enabled = use_bf16 and dev.type in ("cuda", "mps")
 
     total_nll = 0.0
     total_masked = 0

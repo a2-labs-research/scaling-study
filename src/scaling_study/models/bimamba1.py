@@ -13,6 +13,7 @@ from torch.utils.checkpoint import checkpoint
 from scaling_study.data.dataloader import PackedBatch
 from scaling_study.data.tokenizer import VOCAB_SIZE
 from scaling_study.models.esm2 import FeedForward, MLMHead
+from scaling_study.models.metal_scan import fused_metal_packed_selective_scan, metal_scan_available
 
 try:
     from causal_conv1d import causal_conv1d_fn as _causal_conv1d_fn
@@ -93,20 +94,32 @@ def _ref_packed_causal_conv1d(
     weight: torch.Tensor,
     bias: torch.Tensor | None,
     cu_seqlens: torch.Tensor,
+    seq_idx: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """Reference per-sequence depthwise causal conv1d + SiLU (zero bleed across packed sequences)."""
+    """Vectorized per-sequence depthwise causal conv1d + SiLU (exact zero bleed across packed sequences)."""
     # x: (1, d_inner, T_valid), weight: (d_inner, d_conv)
     d_inner, d_conv = weight.shape
-    w = weight.unsqueeze(1)
-    cu_list = cu_seqlens.tolist()
-    outs: list[torch.Tensor] = []
-    for i in range(len(cu_list) - 1):
-        s, e = int(cu_list[i]), int(cu_list[i + 1])
-        seg = x[:, :, s:e]
-        seg_pad = F.pad(seg, (d_conv - 1, 0))
-        y = F.conv1d(seg_pad, w, bias=bias, groups=d_inner)
-        outs.append(F.silu(y))
-    return torch.cat(outs, dim=2)
+    T = x.shape[2]
+    if seq_idx is None:
+        # Build seq_idx from cu_seqlens
+        lengths = (cu_seqlens[1:] - cu_seqlens[:-1]).to(device=x.device, dtype=torch.long)
+        sidx = torch.repeat_interleave(torch.arange(lengths.numel(), device=x.device, dtype=torch.long), lengths)
+    else:
+        sidx = seq_idx.reshape(-1)[:T].to(device=x.device, dtype=torch.long)
+
+    # Pad left by (d_conv - 1) with sentinel seq_idx = -1
+    x_pad = F.pad(x, (d_conv - 1, 0))
+    s_pad = F.pad(sidx, (d_conv - 1, 0), value=-1)
+
+    # w[:, k] corresponds to offset (k - (d_conv - 1)) relative to current position t
+    acc = torch.zeros_like(x)
+    for k in range(d_conv):
+        x_slice = x_pad[:, :, k : k + T]
+        same_seq = (s_pad[k : k + T] == sidx).to(x.dtype).view(1, 1, T)
+        acc = acc + x_slice * (weight[:, k].view(1, d_inner, 1) * same_seq)
+    if bias is not None:
+        acc = acc + bias.view(1, d_inner, 1)
+    return F.silu(acc)
 
 
 def _ref_packed_selective_scan(
@@ -119,30 +132,41 @@ def _ref_packed_selective_scan(
     z: torch.Tensor,
     cu_seqlens: torch.Tensor,
 ) -> torch.Tensor:
-    """Reference per-sequence selective SSM scan in FP32 (exact boundary state reset)."""
+    """Vectorized O(log T) parallel associative selective SSM scan in FP32 with exact boundary resets."""
     # u, dt, z: (1, d_inner, T_valid); A: (d_inner, d_state); B, C: (1, d_state, T_valid)
     orig_dtype = u.dtype
-    u_f, dt_f, B_f, C_f, z_f = u.float(), dt.float(), B.float(), C.float(), z.float()
+    u_f = u.float().transpose(1, 2)      # (1, T, d_inner)
+    dt_f = dt.float().transpose(1, 2)    # (1, T, d_inner)
+    B_f = B.float().transpose(1, 2)      # (1, T, d_state)
+    C_f = C.float().transpose(1, 2)      # (1, T, d_state)
+    z_f = z.float().transpose(1, 2)      # (1, T, d_inner)
     A_f, D_f = A.float(), D.float()
-    _, d_inner, _ = u_f.shape
-    d_state = A_f.shape[1]
 
-    cu_list = cu_seqlens.tolist()
-    outs: list[torch.Tensor] = []
-    for i in range(len(cu_list) - 1):
-        s, e = int(cu_list[i]), int(cu_list[i + 1])
-        h = torch.zeros(1, d_inner, d_state, device=u.device, dtype=torch.float32)
-        seg_ys: list[torch.Tensor] = []
-        for t in range(s, e):
-            dt_t = dt_f[:, :, t].unsqueeze(-1)  # (1, d_inner, 1)
-            dA = torch.exp(dt_t * A_f.unsqueeze(0))
-            dB_u = dt_t * B_f[:, :, t].unsqueeze(1) * u_f[:, :, t].unsqueeze(-1)
-            h = dA * h + dB_u
-            y_t = (h * C_f[:, :, t].unsqueeze(1)).sum(dim=-1) + D_f.unsqueeze(0) * u_f[:, :, t]
-            y_t = y_t * F.silu(z_f[:, :, t])
-            seg_ys.append(y_t)
-        outs.append(torch.stack(seg_ys, dim=2))
-    return torch.cat(outs, dim=2).to(orig_dtype)
+    T = u_f.shape[1]
+    # Transition a[t] = exp(dt[t] * A), input b[t] = dt[t] * B[t] * u[t] -> (1, T, d_inner, d_state)
+    a = torch.exp(dt_f.unsqueeze(-1) * A_f.view(1, 1, -1, A_f.shape[1]))
+    b = (dt_f * u_f).unsqueeze(-1) * B_f.unsqueeze(2)
+
+    # Zero transition at every sequence start so h[s-1] never bleeds across packed sequences
+    starts = cu_seqlens[:-1].to(device=u.device, dtype=torch.long)
+    mask = torch.ones((1, T, 1, 1), device=u.device, dtype=torch.float32)
+    mask[:, starts, :, :] = 0.0
+    a = a * mask
+
+    # Hillis-Steele parallel prefix scan: O(log T) steps
+    step = 1
+    while step < T:
+        a_prev = a[:, :-step]
+        b_prev = b[:, :-step]
+        a_cur = a[:, step:]
+        b_cur = b[:, step:]
+        b = torch.cat([b[:, :step], a_cur * b_prev + b_cur], dim=1)
+        a = torch.cat([a[:, :step], a_cur * a_prev], dim=1)
+        step <<= 1
+
+    y = (b * C_f.unsqueeze(2)).sum(dim=-1) + u_f * D_f.view(1, 1, -1)
+    y = y * F.silu(z_f)
+    return y.transpose(1, 2).to(orig_dtype)
 
 
 class PackedMamba1Branch(nn.Module):
@@ -233,7 +257,7 @@ class PackedMamba1Branch(nn.Module):
             )
             u = u_conv.contiguous()
         else:
-            u = _ref_packed_causal_conv1d(x_conv.contiguous(), conv_w, self.conv1d.bias, cu_seqlens)
+            u = _ref_packed_causal_conv1d(x_conv.contiguous(), conv_w, self.conv1d.bias, cu_seqlens, seq_idx)
 
         # Project SSM parameters from activated u: (1, T_valid, d_inner)
         u_seq = u.transpose(1, 2)
@@ -272,6 +296,8 @@ class PackedMamba1Branch(nn.Module):
 
                 y_buf = _selective_scan_fn(u_buf, dt_buf, A, B_buf, C_buf, D=D_param, z=z_buf, delta_softplus=False)
                 y = y_buf[:, :, valid_pos]
+        elif not self.use_ref_kernels and u.device.type == "mps" and metal_scan_available():
+            y = fused_metal_packed_selective_scan(u, dt, A, B_t, C_t, D_param, z_t, cu_seqlens)
         else:
             y = _ref_packed_selective_scan(u, dt, A, B_t, C_t, D_param, z_t, cu_seqlens)
 

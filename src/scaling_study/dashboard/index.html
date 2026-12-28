@@ -1,0 +1,1786 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>scaling-study // Live Telemetry Dashboard</title>
+<style>
+  :root {
+    --bg: #0a0e17;
+    --bg-elev: #111827;
+    --bg-card: #131c2e;
+    --bg-hover: #1b263b;
+    --border: #22304a;
+    --border-strong: #32466b;
+    --text: #e2e8f0;
+    --text-muted: #94a3b8;
+    --text-dim: #64748b;
+    --cyan: #38bdf8;
+    --violet: #a78bfa;
+    --emerald: #34d399;
+    --amber: #fbbf24;
+    --rose: #fb7185;
+    --indigo: #818cf8;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app {
+    max-width: 1640px;
+    margin: 0 auto;
+    padding: 16px 20px 40px;
+  }
+
+  /* Header */
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 14px;
+    margin-bottom: 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .brand-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--emerald);
+    box-shadow: 0 0 10px rgba(52, 211, 153, 0.7);
+  }
+  .brand-dot.paused {
+    background: var(--amber);
+    box-shadow: 0 0 8px rgba(251, 191, 36, 0.5);
+  }
+  .brand-dot.error {
+    background: var(--rose);
+    box-shadow: 0 0 8px rgba(251, 113, 133, 0.6);
+  }
+  h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    font-family: var(--mono);
+  }
+  h1 span { color: var(--text-dim); font-weight: 400; }
+
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    font-family: var(--mono);
+    font-size: 11px;
+  }
+  button, select, input[type="text"] {
+    background: var(--bg-card);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-family: inherit;
+    outline: none;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  button { cursor: pointer; }
+  button:hover, select:hover, input[type="text"]:focus {
+    border-color: var(--border-strong);
+    background: var(--bg-hover);
+  }
+  button.active {
+    border-color: var(--cyan);
+    color: var(--cyan);
+    background: rgba(56, 189, 248, 0.1);
+  }
+
+  .error-banner {
+    display: none;
+    margin-bottom: 14px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: rgba(251, 113, 133, 0.12);
+    border: 1px solid rgba(251, 113, 133, 0.4);
+    color: #fecdd3;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .error-banner.visible { display: block; }
+
+  /* KPI Strip */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  @media (max-width: 1100px) {
+    .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (max-width: 640px) {
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .kpi {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+  }
+  .kpi-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    margin-bottom: 6px;
+  }
+  .kpi-value {
+    font-family: var(--mono);
+    font-size: 20px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+  }
+  .kpi-sub {
+    margin-top: 4px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .kpi-value.esm2 { color: var(--cyan); }
+  .kpi-value.mamba { color: var(--violet); }
+  .kpi-value.active { color: var(--emerald); }
+
+  /* Cards & Layout */
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    margin-bottom: 16px;
+    overflow: hidden;
+  }
+  .card-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    background: var(--bg-elev);
+    border-bottom: 1px solid var(--border);
+  }
+  .card-title {
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+  }
+  .card-body { padding: 14px; }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  @media (max-width: 1080px) {
+    .grid-2 { grid-template-columns: 1fr; }
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+  @media (max-width: 1080px) {
+    .grid-3 { grid-template-columns: 1fr; }
+  }
+
+  /* Table */
+  .table-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .table-wrap {
+    overflow-x: auto;
+    max-height: 390px;
+    overflow-y: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+  }
+  th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--bg-elev);
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  th.num, td.num { text-align: right; font-family: var(--mono); }
+  td {
+    padding: 7px 10px;
+    border-bottom: 1px solid rgba(34, 48, 74, 0.6);
+    white-space: nowrap;
+  }
+  tbody tr {
+    cursor: pointer;
+    transition: background 0.1s;
+  }
+  tbody tr:hover { background: var(--bg-hover); }
+  tbody tr.inspected {
+    background: rgba(56, 189, 248, 0.11);
+    box-shadow: inset 3px 0 0 var(--cyan);
+  }
+  .run-id-cell {
+    font-family: var(--mono);
+    font-weight: 500;
+    color: var(--text);
+  }
+
+  /* Pills & Badges */
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 500;
+  }
+  .pill-running {
+    background: rgba(52, 211, 153, 0.14);
+    color: var(--emerald);
+    border: 1px solid rgba(52, 211, 153, 0.35);
+  }
+  .pill-completed {
+    background: rgba(129, 140, 248, 0.14);
+    color: var(--indigo);
+    border: 1px solid rgba(129, 140, 248, 0.35);
+  }
+  .pill-stalled {
+    background: rgba(251, 191, 36, 0.14);
+    color: var(--amber);
+    border: 1px solid rgba(251, 191, 36, 0.35);
+  }
+  .dot-pulse {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    animation: pulse 1.6s infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.3; }
+  }
+
+  .arch-badge {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 500;
+  }
+  .arch-esm2 {
+    background: rgba(56, 189, 248, 0.13);
+    color: var(--cyan);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+  }
+  .arch-mamba {
+    background: rgba(167, 139, 250, 0.14);
+    color: var(--violet);
+    border: 1px solid rgba(167, 139, 250, 0.3);
+  }
+  .arch-other {
+    background: rgba(148, 163, 184, 0.14);
+    color: var(--text-muted);
+    border: 1px solid rgba(148, 163, 184, 0.3);
+  }
+
+  /* Progress bar */
+  .prog-wrap {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 110px;
+  }
+  .prog-track {
+    flex: 1;
+    height: 6px;
+    background: #1e293b;
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .prog-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--cyan), var(--indigo));
+    border-radius: 999px;
+  }
+  .prog-fill.done { background: var(--emerald); }
+  .prog-text {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    min-width: 38px;
+    text-align: right;
+  }
+
+  /* Charts */
+  .chart-box {
+    position: relative;
+    width: 100%;
+    min-height: 290px;
+  }
+  .chart-box.small { min-height: 210px; }
+  .chart-svg {
+    display: block;
+    width: 100%;
+    height: 290px;
+    user-select: none;
+  }
+  .chart-box.small .chart-svg { height: 210px; }
+  .chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    margin-top: 8px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .legend-swatch {
+    width: 12px;
+    height: 3px;
+    border-radius: 2px;
+  }
+  .legend-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+  }
+  .empty-state {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 180px;
+    color: var(--text-dim);
+    font-family: var(--mono);
+    font-size: 12px;
+    text-align: center;
+    padding: 20px;
+  }
+
+  /* Tooltip */
+  .tooltip {
+    position: fixed;
+    z-index: 1000;
+    pointer-events: none;
+    display: none;
+    background: rgba(15, 23, 42, 0.96);
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    max-width: 320px;
+    white-space: pre-line;
+  }
+
+  /* Meta strip & Provenance */
+  .meta-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding: 8px 12px;
+    margin-bottom: 12px;
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .meta-strip strong { color: var(--text); font-weight: 500; }
+
+  .kv-grid {
+    display: grid;
+    grid-template-columns: 165px minmax(0, 1fr);
+    gap: 6px 12px;
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .kv-key { color: var(--text-muted); }
+  .kv-val {
+    color: var(--text);
+    word-break: break-all;
+  }
+  .part-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 2px;
+  }
+  .part-tag {
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .mini-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 10px;
+    font-family: var(--mono);
+    font-size: 11px;
+  }
+  .mini-table th, .mini-table td {
+    padding: 5px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .mini-table th { position: static; }
+  .check-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--text-muted);
+    cursor: pointer;
+    user-select: none;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <div id="statusDot" class="brand-dot"></div>
+      <h1>scaling-study <span>// live telemetry</span></h1>
+    </div>
+    <div class="controls">
+      <span id="lastUpdatedBadge" class="badge">Updated: --</span>
+      <button id="toggleRefreshBtn" type="button">Pause (5s)</button>
+      <button id="manualRefreshBtn" type="button">Refresh Now</button>
+    </div>
+  </header>
+
+  <div id="errorBanner" class="error-banner"></div>
+
+  <!-- Top KPI Strip -->
+  <section class="kpi-grid" aria-label="Key Performance Indicators">
+    <div class="kpi">
+      <div class="kpi-label">Active Runs</div>
+      <div id="kpiActive" class="kpi-value active">0</div>
+      <div id="kpiStalledSub" class="kpi-sub">0 stalled</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Completed Runs</div>
+      <div id="kpiCompleted" class="kpi-value">0</div>
+      <div id="kpiTotalRunsSub" class="kpi-sub">0 total runs</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Total FLOPs</div>
+      <div id="kpiFlops" class="kpi-value">0</div>
+      <div class="kpi-sub">cumulative across runs</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Total Tokens</div>
+      <div id="kpiTokens" class="kpi-value">0</div>
+      <div class="kpi-sub">seen across runs</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Best ESM-2 Val Loss</div>
+      <div id="kpiBestEsm2" class="kpi-value esm2">--</div>
+      <div id="kpiBestEsm2Run" class="kpi-sub">--</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Best BiMamba-1 Val Loss</div>
+      <div id="kpiBestMamba" class="kpi-value mamba">--</div>
+      <div id="kpiBestMambaRun" class="kpi-sub">--</div>
+    </div>
+  </section>
+
+  <!-- Runs Table -->
+  <section class="card">
+    <div class="card-header">
+      <div class="card-title">Training Runs</div>
+      <div class="table-toolbar">
+        <select id="filterGroup" aria-label="Filter by group"><option value="">All Groups</option></select>
+        <select id="filterArch" aria-label="Filter by architecture"><option value="">All Arches</option></select>
+        <select id="filterStatus" aria-label="Filter by status">
+          <option value="">All Statuses</option>
+          <option value="running">Running</option>
+          <option value="completed">Completed</option>
+          <option value="stalled">Stalled</option>
+        </select>
+        <input id="filterSearch" type="text" placeholder="Search run_id..." aria-label="Search run_id">
+        <button id="selectVisibleBtn" type="button">Select Visible</button>
+        <button id="clearSelectBtn" type="button">Clear</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:28px;"></th>
+            <th>Run ID</th>
+            <th>Status</th>
+            <th>Arch</th>
+            <th class="num">Non-Emb Params</th>
+            <th class="num">LR</th>
+            <th>Progress</th>
+            <th class="num">Train Loss</th>
+            <th class="num">Best Val Loss</th>
+            <th class="num">Tok/s</th>
+            <th class="num">Peak Mem</th>
+            <th class="num">Elapsed / ETA</th>
+          </tr>
+        </thead>
+        <tbody id="runsTableBody">
+          <tr><td colspan="12" class="empty-state">Loading runs...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Primary Charts: Loss Curves + LR Calibration -->
+  <section class="grid-2">
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">Loss Curves (Selected Runs vs. FLOPs)</div>
+        <div class="controls">
+          <label class="check-label"><input id="showTrainCheck" type="checkbox" checked> Train</label>
+          <label class="check-label"><input id="showValCheck" type="checkbox" checked> Val</label>
+          <button id="xScaleLogBtn" type="button" class="active">Log X</button>
+          <button id="xScaleLinBtn" type="button">Linear X</button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div id="lossChartBox" class="chart-box"></div>
+        <div id="lossLegend" class="chart-legend"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">LR Calibration (Best Val Loss vs. LR, Log X)</div>
+        <div class="controls">
+          <span id="lrChartCount" class="badge">0 points</span>
+        </div>
+      </div>
+      <div class="card-body">
+        <div id="lrChartBox" class="chart-box"></div>
+        <div id="lrLegend" class="chart-legend"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Inspected Run Telemetry -->
+  <section class="card">
+    <div class="card-header">
+      <div id="inspectedTitle" class="card-title">Inspected Run Telemetry</div>
+      <div id="inspectedStatusBadge" class="badge">None selected</div>
+    </div>
+    <div class="card-body">
+      <div id="inspectedMeta" class="meta-strip" style="display:none;"></div>
+      <div class="grid-3">
+        <div>
+          <div class="kpi-label">Grad Norm vs. Step</div>
+          <div id="telGradBox" class="chart-box small"></div>
+        </div>
+        <div>
+          <div class="kpi-label">Learning Rate vs. Step</div>
+          <div id="telLrBox" class="chart-box small"></div>
+        </div>
+        <div>
+          <div class="kpi-label">Throughput (Tokens/s) vs. Step</div>
+          <div id="telTpsBox" class="chart-box small"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Provenance & Partitions -->
+  <section class="grid-2">
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">Data Exposure Provenance (exposure.json)</div>
+        <span id="exposureRunBadge" class="badge">--</span>
+      </div>
+      <div id="exposureBody" class="card-body">
+        <div class="empty-state">Select a run to inspect its exposure.json</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">Partition Inventory (build_summary.json)</div>
+        <span id="partitionsStatusBadge" class="badge">--</span>
+      </div>
+      <div id="partitionsBody" class="card-body">
+        <div class="empty-state">No build_summary.json found</div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div id="tooltip" class="tooltip"></div>
+
+<script>
+(function() {
+  "use strict";
+
+  const PALETTE = [
+    "#38bdf8", "#a78bfa", "#34d399", "#fbbf24",
+    "#fb7185", "#f97316", "#2dd4bf", "#818cf8",
+    "#e879f9", "#a3e635"
+  ];
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  const state = {
+    overview: null,
+    selectedRunIds: new Set(),
+    inspectedRunId: null,
+    runDetails: new Map(), // run_id -> { key, data }
+    xScale: "log",
+    showTrain: true,
+    showVal: true,
+    autoRefresh: true,
+    refreshTimer: null,
+    refreshInFlight: false,
+    initializedSelection: false,
+    filters: { group: "", arch: "", status: "", search: "" }
+  };
+
+  // --- XSS-safe helpers ---
+  function escapeHtml(val) {
+    if (val === null || val === undefined) return "";
+    return String(val)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function svgEl(tag, attrs, text) {
+    const el = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        el.setAttribute(k, String(v));
+      }
+    }
+    if (text !== undefined && text !== null) {
+      el.textContent = String(text);
+    }
+    return el;
+  }
+
+  // --- Formatting helpers ---
+  function isNum(v) {
+    return typeof v === "number" && Number.isFinite(v);
+  }
+
+  function fmtCompact(n) {
+    if (!isNum(n)) return "--";
+    const abs = Math.abs(n);
+    if (abs >= 1e12) return (n / 1e12).toFixed(2) + "T";
+    if (abs >= 1e9) return (n / 1e9).toFixed(2) + "B";
+    if (abs >= 1e6) return (n / 1e6).toFixed(2) + "M";
+    if (abs >= 1e3) return (n / 1e3).toFixed(1) + "K";
+    return n.toFixed(0);
+  }
+
+  function fmtSci(n, digits = 2) {
+    if (!isNum(n)) return "--";
+    if (n === 0) return "0";
+    if (Math.abs(n) >= 1e5 || Math.abs(n) < 1e-2) {
+      return n.toExponential(digits);
+    }
+    return n.toFixed(digits);
+  }
+
+  function fmtLoss(n) {
+    return isNum(n) ? n.toFixed(4) : "--";
+  }
+
+  function fmtMem(mb) {
+    if (!isNum(mb)) return "--";
+    if (mb >= 1024) return (mb / 1024).toFixed(2) + " GB";
+    return mb.toFixed(0) + " MB";
+  }
+
+  function fmtDuration(sec) {
+    if (!isNum(sec) || sec < 0) return "--";
+    const s = Math.floor(sec);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const rem = s % 60;
+    if (h > 0) return h + "h " + m + "m";
+    if (m > 0) return m + "m " + rem + "s";
+    return rem + "s";
+  }
+
+  function archClass(arch) {
+    if (!arch) return "arch-other";
+    const low = String(arch).toLowerCase();
+    if (low.includes("esm")) return "arch-esm2";
+    if (low.includes("mamba")) return "arch-mamba";
+    return "arch-other";
+  }
+
+  function statusPillHtml(status) {
+    const safe = escapeHtml(status || "unknown");
+    if (status === "running") {
+      return '<span class="pill pill-running"><span class="dot-pulse"></span>' + safe + "</span>";
+    }
+    if (status === "completed") {
+      return '<span class="pill pill-completed">' + safe + "</span>";
+    }
+    return '<span class="pill pill-stalled">' + safe + "</span>";
+  }
+
+  // --- Tooltip ---
+  const tooltipEl = document.getElementById("tooltip");
+  function showTooltip(evt, text) {
+    tooltipEl.textContent = text;
+    tooltipEl.style.display = "block";
+    const pad = 14;
+    let x = evt.clientX + pad;
+    let y = evt.clientY + pad;
+    const rect = tooltipEl.getBoundingClientRect();
+    if (x + rect.width > window.innerWidth - 10) x = evt.clientX - rect.width - pad;
+    if (y + rect.height > window.innerHeight - 10) y = evt.clientY - rect.height - pad;
+    tooltipEl.style.left = Math.max(6, x) + "px";
+    tooltipEl.style.top = Math.max(6, y) + "px";
+  }
+  function hideTooltip() {
+    tooltipEl.style.display = "none";
+  }
+
+  // --- Data Fetching ---
+  function setError(msg) {
+    const banner = document.getElementById("errorBanner");
+    const dot = document.getElementById("statusDot");
+    if (msg) {
+      banner.textContent = msg;
+      banner.classList.add("visible");
+      dot.classList.add("error");
+    } else {
+      banner.textContent = "";
+      banner.classList.remove("visible");
+      dot.classList.remove("error");
+    }
+  }
+
+  function detailCacheKey(meta) {
+    if (!meta) return null;
+    return String(meta.mtime ?? "") + "|" + String(meta.size_bytes ?? "") + "|" + String(meta.exposure_mtime ?? "");
+  }
+
+  async function fetchRunDetail(runId, expectedMeta) {
+    const cached = state.runDetails.get(runId);
+    const expectedKey = detailCacheKey(expectedMeta);
+    if (cached && expectedKey !== null && cached.key === expectedKey) {
+      return cached.data;
+    }
+    const resp = await fetch("/api/run?id=" + encodeURIComponent(runId), { cache: "no-store" });
+    if (!resp.ok) {
+      throw new Error("GET /api/run failed (" + resp.status + ") for " + runId);
+    }
+    const data = await resp.json();
+    state.runDetails.set(runId, { key: detailCacheKey(data), data });
+    return data;
+  }
+
+  async function refreshAll() {
+    if (state.refreshInFlight) return;
+    state.refreshInFlight = true;
+    try {
+      const resp = await fetch("/api/overview", { cache: "no-store" });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      const data = await resp.json();
+      state.overview = data;
+      setError("");
+
+      const runs = data.runs || [];
+      const existingIds = new Set(runs.map(r => r.run_id));
+
+      // Prune deleted runs from selection
+      for (const id of Array.from(state.selectedRunIds)) {
+        if (!existingIds.has(id)) state.selectedRunIds.delete(id);
+      }
+      if (state.inspectedRunId && !existingIds.has(state.inspectedRunId)) {
+        state.inspectedRunId = null;
+      }
+
+      // Auto-select initial runs on first load
+      if (!state.initializedSelection && runs.length > 0) {
+        state.initializedSelection = true;
+        runs.slice(0, 6).forEach(r => state.selectedRunIds.add(r.run_id));
+        const preferred = runs.find(r => r.status === "running") || runs[0];
+        state.inspectedRunId = preferred.run_id;
+      }
+
+      updateFilterOptions(runs);
+      renderKpis(runs);
+      renderRunsTable(runs);
+      renderLrCalibrationChart(getFilteredRuns(runs));
+      renderPartitions(data.partitions);
+
+      // Fetch details for selected + inspected runs in parallel
+      const neededIds = new Set(state.selectedRunIds);
+      if (state.inspectedRunId) neededIds.add(state.inspectedRunId);
+
+      const metaById = new Map(runs.map(r => [r.run_id, r]));
+      await Promise.all(
+        Array.from(neededIds).map(id =>
+          fetchRunDetail(id, metaById.get(id)).catch(() => null)
+        )
+      );
+
+      renderLossChart();
+      renderInspectedTelemetry();
+      renderExposure();
+
+      const ts = data.generated_at ? new Date(data.generated_at).toLocaleTimeString() : new Date().toLocaleTimeString();
+      document.getElementById("lastUpdatedBadge").textContent = "Updated: " + ts;
+    } catch (err) {
+      setError("Failed to fetch telemetry: " + (err && err.message ? err.message : String(err)));
+    } finally {
+      state.refreshInFlight = false;
+    }
+  }
+
+  // --- Filtering ---
+  function updateFilterOptions(runs) {
+    const groups = Array.from(new Set(runs.map(r => r.group).filter(Boolean))).sort();
+    const arches = Array.from(new Set(runs.map(r => r.arch).filter(Boolean))).sort();
+    syncSelect("filterGroup", groups, "All Groups", "group");
+    syncSelect("filterArch", arches, "All Arches", "arch");
+  }
+
+  function syncSelect(id, values, defaultLabel, filterKey) {
+    const sel = document.getElementById(id);
+    const prev = state.filters[filterKey];
+    sel.innerHTML = "";
+    const defOpt = document.createElement("option");
+    defOpt.value = "";
+    defOpt.textContent = defaultLabel;
+    sel.appendChild(defOpt);
+    for (const v of values) {
+      const opt = document.createElement("option");
+      opt.value = v;
+      opt.textContent = v;
+      sel.appendChild(opt);
+    }
+    const nextVal = values.includes(prev) ? prev : "";
+    sel.value = nextVal;
+    state.filters[filterKey] = nextVal;
+  }
+
+  function getFilteredRuns(runs) {
+    const f = state.filters;
+    const q = f.search.trim().toLowerCase();
+    return runs.filter(r => {
+      if (f.group && r.group !== f.group) return false;
+      if (f.arch && r.arch !== f.arch) return false;
+      if (f.status && r.status !== f.status) return false;
+      if (q && !String(r.run_id || "").toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }
+
+  // --- KPIs ---
+  function renderKpis(runs) {
+    let active = 0, completed = 0, stalled = 0;
+    let totalFlops = 0, totalTokens = 0;
+    let bestEsm2 = null, bestEsm2Run = null;
+    let bestMamba = null, bestMambaRun = null;
+
+    for (const r of runs) {
+      if (r.status === "running") active++;
+      else if (r.status === "completed") completed++;
+      else stalled++;
+
+      if (isNum(r.flops_cumulative)) totalFlops += r.flops_cumulative;
+      if (isNum(r.tokens_seen)) totalTokens += r.tokens_seen;
+
+      if (isNum(r.best_val_loss)) {
+        const a = String(r.arch || "").toLowerCase();
+        if (a.includes("esm")) {
+          if (bestEsm2 === null || r.best_val_loss < bestEsm2) {
+            bestEsm2 = r.best_val_loss;
+            bestEsm2Run = r.run_id;
+          }
+        } else if (a.includes("mamba")) {
+          if (bestMamba === null || r.best_val_loss < bestMamba) {
+            bestMamba = r.best_val_loss;
+            bestMambaRun = r.run_id;
+          }
+        }
+      }
+    }
+
+    document.getElementById("kpiActive").textContent = String(active);
+    document.getElementById("kpiStalledSub").textContent = stalled + " stalled";
+    document.getElementById("kpiCompleted").textContent = String(completed);
+    document.getElementById("kpiTotalRunsSub").textContent = runs.length + " total runs";
+    document.getElementById("kpiFlops").textContent = fmtSci(totalFlops, 2);
+    document.getElementById("kpiTokens").textContent = fmtCompact(totalTokens);
+    document.getElementById("kpiBestEsm2").textContent = bestEsm2 !== null ? bestEsm2.toFixed(4) : "--";
+    document.getElementById("kpiBestEsm2Run").textContent = bestEsm2Run || "--";
+    document.getElementById("kpiBestMamba").textContent = bestMamba !== null ? bestMamba.toFixed(4) : "--";
+    document.getElementById("kpiBestMambaRun").textContent = bestMambaRun || "--";
+  }
+
+  // --- Runs Table ---
+  function renderRunsTable(runs) {
+    const tbody = document.getElementById("runsTableBody");
+    const filtered = getFilteredRuns(runs);
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="12" class="empty-state">No training runs match the current filters.</td></tr>';
+      return;
+    }
+
+    const rowsHtml = filtered.map(r => {
+      const checked = state.selectedRunIds.has(r.run_id) ? " checked" : "";
+      const inspectedCls = state.inspectedRunId === r.run_id ? " inspected" : "";
+      const pct = isNum(r.progress_pct) ? Math.max(0, Math.min(100, r.progress_pct)) : null;
+      const fillCls = r.status === "completed" ? "prog-fill done" : "prog-fill";
+      const progHtml = pct !== null
+        ? '<div class="prog-wrap"><div class="prog-track"><div class="' + fillCls + '" style="width:' + pct.toFixed(1) + '%"></div></div><span class="prog-text">' + pct.toFixed(1) + "%</span></div>"
+        : '<span style="color:var(--text-dim)">--</span>';
+
+      const elapsedEta = fmtDuration(r.wall_clock_sec) + " / " + (r.status === "completed" ? "done" : fmtDuration(r.eta_sec));
+      const cfgLr = r.train_config && isNum(r.train_config.lr) ? r.train_config.lr : r.lr;
+
+      return (
+        '<tr class="' + inspectedCls.trim() + '" data-run-id="' + escapeHtml(r.run_id) + '">' +
+        '<td><input type="checkbox" class="run-check" data-run-id="' + escapeHtml(r.run_id) + '"' + checked + "></td>" +
+        '<td class="run-id-cell">' + escapeHtml(r.run_id) + "</td>" +
+        "<td>" + statusPillHtml(r.status) + "</td>" +
+        '<td><span class="arch-badge ' + archClass(r.arch) + '">' + escapeHtml(r.arch || "--") + "</span></td>" +
+        '<td class="num">' + escapeHtml(fmtCompact(r.n_non_emb_params)) + "</td>" +
+        '<td class="num">' + escapeHtml(fmtSci(cfgLr, 1)) + "</td>" +
+        "<td>" + progHtml + "</td>" +
+        '<td class="num">' + escapeHtml(fmtLoss(r.train_loss)) + "</td>" +
+        '<td class="num">' + escapeHtml(fmtLoss(r.best_val_loss)) + "</td>" +
+        '<td class="num">' + escapeHtml(fmtCompact(r.tokens_per_sec)) + "</td>" +
+        '<td class="num">' + escapeHtml(fmtMem(r.peak_mem_mb)) + "</td>" +
+        '<td class="num">' + escapeHtml(elapsedEta) + "</td>" +
+        "</tr>"
+      );
+    }).join("");
+
+    tbody.innerHTML = rowsHtml;
+
+    tbody.querySelectorAll("input.run-check").forEach(cb => {
+      cb.addEventListener("click", evt => evt.stopPropagation());
+      cb.addEventListener("change", async evt => {
+        const id = evt.target.getAttribute("data-run-id");
+        if (evt.target.checked) {
+          state.selectedRunIds.add(id);
+          await fetchRunDetail(id).catch(() => null);
+        } else {
+          state.selectedRunIds.delete(id);
+        }
+        renderLossChart();
+      });
+    });
+
+    tbody.querySelectorAll("tr[data-run-id]").forEach(tr => {
+      tr.addEventListener("click", async () => {
+        const id = tr.getAttribute("data-run-id");
+        state.inspectedRunId = id;
+        renderRunsTable(state.overview ? state.overview.runs : []);
+        await fetchRunDetail(id).catch(() => null);
+        renderInspectedTelemetry();
+        renderExposure();
+      });
+    });
+  }
+
+  // --- SVG Chart Helpers ---
+  function downsample(points, maxPts = 300) {
+    if (points.length <= maxPts) return points;
+    const out = [];
+    const stride = (points.length - 1) / (maxPts - 1);
+    for (let i = 0; i < maxPts; i++) {
+      out.push(points[Math.round(i * stride)]);
+    }
+    return out;
+  }
+
+  function makeTicks(min, max, count = 5) {
+    if (!Number.isFinite(min) || !Number.isFinite(max)) return [];
+    if (min === max) return [min];
+    const step = (max - min) / Math.max(1, count - 1);
+    const ticks = [];
+    for (let i = 0; i < count; i++) ticks.push(min + i * step);
+    return ticks;
+  }
+
+  function renderAxes(svg, cfg) {
+    const { w, h, pad, xTicks, yTicks, xMap, yMap, xFmt, yFmt, xLabel, yLabel } = cfg;
+    const g = svgEl("g");
+
+    // Grid + Y ticks
+    for (const yv of yTicks) {
+      const py = yMap(yv);
+      g.appendChild(svgEl("line", {
+        x1: pad.l, y1: py, x2: w - pad.r, y2: py,
+        stroke: "#1e293b", "stroke-width": 1
+      }));
+      g.appendChild(svgEl("text", {
+        x: pad.l - 7, y: py + 3,
+        fill: "#94a3b8", "font-size": 10, "font-family": "var(--mono)", "text-anchor": "end"
+      }, yFmt(yv)));
+    }
+
+    // Grid + X ticks
+    for (const xv of xTicks) {
+      const px = xMap(xv);
+      g.appendChild(svgEl("line", {
+        x1: px, y1: pad.t, x2: px, y2: h - pad.b,
+        stroke: "#1e293b", "stroke-width": 1
+      }));
+      g.appendChild(svgEl("text", {
+        x: px, y: h - pad.b + 15,
+        fill: "#94a3b8", "font-size": 10, "font-family": "var(--mono)", "text-anchor": "middle"
+      }, xFmt(xv)));
+    }
+
+    // Axis lines
+    g.appendChild(svgEl("line", {
+      x1: pad.l, y1: pad.t, x2: pad.l, y2: h - pad.b,
+      stroke: "#334155", "stroke-width": 1
+    }));
+    g.appendChild(svgEl("line", {
+      x1: pad.l, y1: h - pad.b, x2: w - pad.r, y2: h - pad.b,
+      stroke: "#334155", "stroke-width": 1
+    }));
+
+    if (xLabel) {
+      g.appendChild(svgEl("text", {
+        x: (pad.l + w - pad.r) / 2, y: h - 4,
+        fill: "#64748b", "font-size": 10, "font-family": "var(--mono)", "text-anchor": "middle"
+      }, xLabel));
+    }
+    if (yLabel) {
+      const cy = (pad.t + h - pad.b) / 2;
+      g.appendChild(svgEl("text", {
+        x: 12, y: cy,
+        fill: "#64748b", "font-size": 10, "font-family": "var(--mono)",
+        "text-anchor": "middle",
+        transform: "rotate(-90 12 " + cy + ")"
+      }, yLabel));
+    }
+    svg.appendChild(g);
+  }
+
+  // --- (a) Loss Curves Chart ---
+  function renderLossChart() {
+    const box = document.getElementById("lossChartBox");
+    const legend = document.getElementById("lossLegend");
+    box.innerHTML = "";
+    legend.innerHTML = "";
+
+    const selected = Array.from(state.selectedRunIds);
+    if (selected.length === 0) {
+      box.innerHTML = '<div class="empty-state">Check one or more runs in the table to overlay loss curves.</div>';
+      return;
+    }
+
+    const isLog = state.xScale === "log";
+    const seriesList = [];
+    let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+
+    selected.forEach((runId, idx) => {
+      const entry = state.runDetails.get(runId);
+      if (!entry || !entry.data) return;
+      const d = entry.data;
+      const color = PALETTE[idx % PALETTE.length];
+
+      const trainPts = [];
+      if (state.showTrain && Array.isArray(d.train_steps)) {
+        for (const s of d.train_steps) {
+          if (isNum(s.flops_cumulative) && isNum(s.train_loss)) {
+            if (isLog && s.flops_cumulative <= 0) continue;
+            trainPts.push({ x: s.flops_cumulative, y: s.train_loss, step: s.step });
+          }
+        }
+      }
+      const valPts = [];
+      if (state.showVal && Array.isArray(d.val_evals)) {
+        for (const v of d.val_evals) {
+          if (isNum(v.flops_cumulative) && isNum(v.val_loss)) {
+            if (isLog && v.flops_cumulative <= 0) continue;
+            valPts.push({ x: v.flops_cumulative, y: v.val_loss, step: v.step, ppl: v.val_ppl });
+          }
+        }
+      }
+
+      const dTrain = downsample(trainPts, 260);
+      const dVal = downsample(valPts, 260);
+      for (const p of [...dTrain, ...dVal]) {
+        const tx = isLog ? Math.log10(p.x) : p.x;
+        if (tx < xMin) xMin = tx;
+        if (tx > xMax) xMax = tx;
+        if (p.y < yMin) yMin = p.y;
+        if (p.y > yMax) yMax = p.y;
+      }
+      if (dTrain.length || dVal.length) {
+        seriesList.push({ runId, color, train: dTrain, val: dVal });
+      }
+    });
+
+    if (seriesList.length === 0 || !Number.isFinite(xMin)) {
+      box.innerHTML = '<div class="empty-state">No finite FLOPs/loss points available for selected runs.</div>';
+      return;
+    }
+
+    if (xMin === xMax) {
+      const dx = isLog ? 0.5 : (Math.abs(xMin) * 0.1 || 1);
+      xMin -= dx;
+      xMax += dx;
+    }
+    const yPad = (yMax - yMin) * 0.08 || (Math.abs(yMin) * 0.1 || 0.2);
+    yMin = Math.max(0, yMin - yPad);
+    yMax = yMax + yPad;
+
+    const w = Math.max(320, Math.floor(box.clientWidth) || 680), h = 290;
+    const pad = { l: 58, r: 18, t: 14, b: 36 };
+    const xMap = tx => pad.l + ((tx - xMin) / (xMax - xMin)) * (w - pad.l - pad.r);
+    const yMap = y => h - pad.b - ((y - yMin) / (yMax - yMin)) * (h - pad.t - pad.b);
+
+    const svg = svgEl("svg", { class: "chart-svg", viewBox: "0 0 " + w + " " + h, width: w, height: h });
+    renderAxes(svg, {
+      w, h, pad,
+      xTicks: makeTicks(xMin, xMax, 5),
+      yTicks: makeTicks(yMin, yMax, 5),
+      xMap, yMap,
+      xFmt: v => isLog ? "1e" + v.toFixed(1) : fmtSci(v, 1),
+      yFmt: v => v.toFixed(2),
+      xLabel: isLog ? "Cumulative FLOPs (log10)" : "Cumulative FLOPs",
+      yLabel: "Loss"
+    });
+
+    for (const s of seriesList) {
+      if (s.train.length > 1) {
+        const dPath = s.train.map((p, i) => {
+          const px = xMap(isLog ? Math.log10(p.x) : p.x);
+          const py = yMap(p.y);
+          return (i === 0 ? "M" : "L") + px.toFixed(1) + " " + py.toFixed(1);
+        }).join(" ");
+        svg.appendChild(svgEl("path", {
+          d: dPath, fill: "none", stroke: s.color, "stroke-width": 1.6, "stroke-opacity": 0.65
+        }));
+      } else if (s.train.length === 1) {
+        const p = s.train[0];
+        const dot = svgEl("circle", {
+          cx: xMap(isLog ? Math.log10(p.x) : p.x),
+          cy: yMap(p.y),
+          r: 3.5, fill: s.color, stroke: "#0a0e17", "stroke-width": 1
+        });
+        dot.style.cursor = "pointer";
+        dot.addEventListener("mousemove", evt => {
+          showTooltip(evt, s.runId + "\nTrain Loss: " + p.y.toFixed(4) + "\nStep: " + p.step + "\nFLOPs: " + fmtSci(p.x, 2));
+        });
+        dot.addEventListener("mouseleave", hideTooltip);
+        svg.appendChild(dot);
+      }
+      if (s.val.length > 0) {
+        if (s.val.length > 1) {
+          const dPath = s.val.map((p, i) => {
+            const px = xMap(isLog ? Math.log10(p.x) : p.x);
+            const py = yMap(p.y);
+            return (i === 0 ? "M" : "L") + px.toFixed(1) + " " + py.toFixed(1);
+          }).join(" ");
+          svg.appendChild(svgEl("path", {
+            d: dPath, fill: "none", stroke: s.color, "stroke-width": 2.2, "stroke-dasharray": "5 3"
+          }));
+        }
+        for (const p of s.val) {
+          const cx = xMap(isLog ? Math.log10(p.x) : p.x);
+          const cy = yMap(p.y);
+          const dot = svgEl("circle", {
+            cx, cy, r: 3.5, fill: s.color, stroke: "#0a0e17", "stroke-width": 1
+          });
+          dot.style.cursor = "pointer";
+          dot.addEventListener("mousemove", evt => {
+            showTooltip(
+              evt,
+              s.runId + "\nVal Loss: " + p.y.toFixed(4) +
+              (isNum(p.ppl) ? " (PPL " + p.ppl.toFixed(2) + ")" : "") +
+              "\nStep: " + p.step + "\nFLOPs: " + fmtSci(p.x, 2)
+            );
+          });
+          dot.addEventListener("mouseleave", hideTooltip);
+          svg.appendChild(dot);
+        }
+      }
+
+      // Legend item
+      const item = document.createElement("span");
+      item.className = "legend-item";
+      const sw = document.createElement("span");
+      sw.className = "legend-swatch";
+      sw.style.background = s.color;
+      const lbl = document.createElement("span");
+      lbl.textContent = s.runId;
+      item.appendChild(sw);
+      item.appendChild(lbl);
+      legend.appendChild(item);
+    }
+
+    // Hover overlay for nearest train point
+    const hoverLine = svgEl("line", {
+      x1: 0, y1: pad.t, x2: 0, y2: h - pad.b,
+      stroke: "#475569", "stroke-width": 1, "stroke-dasharray": "3 3", visibility: "hidden"
+    });
+    svg.appendChild(hoverLine);
+
+    svg.addEventListener("mousemove", evt => {
+      const rect = svg.getBoundingClientRect();
+      const sx = ((evt.clientX - rect.left) / rect.width) * w;
+      if (sx < pad.l || sx > w - pad.r) {
+        hoverLine.setAttribute("visibility", "hidden");
+        hideTooltip();
+        return;
+      }
+      const txTarget = xMin + ((sx - pad.l) / (w - pad.l - pad.r)) * (xMax - xMin);
+      const lines = [];
+      for (const s of seriesList) {
+        const pts = s.train.length ? s.train : s.val;
+        if (!pts.length) continue;
+        let best = pts[0], bestDist = Infinity;
+        for (const p of pts) {
+          const tx = isLog ? Math.log10(p.x) : p.x;
+          const dist = Math.abs(tx - txTarget);
+          if (dist < bestDist) { bestDist = dist; best = p; }
+        }
+        lines.push(s.runId + ": " + best.y.toFixed(4) + " @ step " + best.step + " (" + fmtSci(best.x, 2) + ")");
+      }
+      if (lines.length) {
+        hoverLine.setAttribute("x1", sx);
+        hoverLine.setAttribute("x2", sx);
+        hoverLine.setAttribute("visibility", "visible");
+        if (evt.target.tagName !== "circle") {
+          showTooltip(evt, lines.join("\n"));
+        }
+      }
+    });
+    svg.addEventListener("mouseleave", () => {
+      hoverLine.setAttribute("visibility", "hidden");
+      hideTooltip();
+    });
+
+    box.appendChild(svg);
+  }
+
+  // --- (b) LR Calibration Chart ---
+  function renderLrCalibrationChart(runs) {
+    const box = document.getElementById("lrChartBox");
+    const legend = document.getElementById("lrLegend");
+    const countBadge = document.getElementById("lrChartCount");
+    box.innerHTML = "";
+    legend.innerHTML = "";
+
+    const pts = [];
+    for (const r of runs) {
+      const lr = r.train_config && isNum(r.train_config.lr) ? r.train_config.lr : r.lr;
+      if (isNum(lr) && lr > 0 && isNum(r.best_val_loss)) {
+        const scaleLabel = isNum(r.n_non_emb_params) ? fmtCompact(r.n_non_emb_params) : "?";
+        const seriesKey = (r.arch || "Unknown") + " · " + scaleLabel;
+        pts.push({
+          runId: r.run_id,
+          arch: r.arch || "Unknown",
+          params: r.n_non_emb_params,
+          lr,
+          valLoss: r.best_val_loss,
+          status: r.status,
+          seriesKey
+        });
+      }
+    }
+
+    countBadge.textContent = pts.length + " point" + (pts.length === 1 ? "" : "s");
+    if (pts.length === 0) {
+      box.innerHTML = '<div class="empty-state">No runs with finite best_val_loss and positive LR yet.</div>';
+      return;
+    }
+
+    const groups = new Map();
+    for (const p of pts) {
+      if (!groups.has(p.seriesKey)) groups.set(p.seriesKey, []);
+      groups.get(p.seriesKey).push(p);
+    }
+    for (const arr of groups.values()) arr.sort((a, b) => a.lr - b.lr);
+
+    let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+    for (const p of pts) {
+      const lx = Math.log10(p.lr);
+      if (lx < xMin) xMin = lx;
+      if (lx > xMax) xMax = lx;
+      if (p.valLoss < yMin) yMin = p.valLoss;
+      if (p.valLoss > yMax) yMax = p.valLoss;
+    }
+    if (xMin === xMax) { xMin -= 0.5; xMax += 0.5; }
+    else { const xp = (xMax - xMin) * 0.08; xMin -= xp; xMax += xp; }
+    const yp = (yMax - yMin) * 0.1 || (Math.abs(yMin) * 0.1 || 0.2);
+    yMin = Math.max(0, yMin - yp);
+    yMax = yMax + yp;
+
+    const w = Math.max(320, Math.floor(box.clientWidth) || 680), h = 290;
+    const pad = { l: 58, r: 18, t: 14, b: 36 };
+    const xMap = lx => pad.l + ((lx - xMin) / (xMax - xMin)) * (w - pad.l - pad.r);
+    const yMap = y => h - pad.b - ((y - yMin) / (yMax - yMin)) * (h - pad.t - pad.b);
+
+    const svg = svgEl("svg", { class: "chart-svg", viewBox: "0 0 " + w + " " + h, width: w, height: h });
+    renderAxes(svg, {
+      w, h, pad,
+      xTicks: makeTicks(xMin, xMax, 5),
+      yTicks: makeTicks(yMin, yMax, 5),
+      xMap, yMap,
+      xFmt: v => Math.pow(10, v).toExponential(1),
+      yFmt: v => v.toFixed(2),
+      xLabel: "Learning Rate (log10)",
+      yLabel: "Best Val Loss"
+    });
+
+    let idx = 0;
+    for (const [key, arr] of Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0]))) {
+      const color = PALETTE[idx % PALETTE.length];
+      idx++;
+
+      if (arr.length > 1) {
+        const dPath = arr.map((p, i) =>
+          (i === 0 ? "M" : "L") + xMap(Math.log10(p.lr)).toFixed(1) + " " + yMap(p.valLoss).toFixed(1)
+        ).join(" ");
+        svg.appendChild(svgEl("path", {
+          d: dPath, fill: "none", stroke: color, "stroke-width": 2, "stroke-opacity": 0.8
+        }));
+      }
+
+      for (const p of arr) {
+        const dot = svgEl("circle", {
+          cx: xMap(Math.log10(p.lr)),
+          cy: yMap(p.valLoss),
+          r: 5,
+          fill: color,
+          stroke: "#0a0e17",
+          "stroke-width": 1.5
+        });
+        dot.style.cursor = "pointer";
+        dot.addEventListener("mousemove", evt => {
+          showTooltip(
+            evt,
+            p.runId + "\n" + key + " (" + p.status + ")" +
+            "\nLR: " + p.lr.toExponential(2) +
+            "\nBest Val Loss: " + p.valLoss.toFixed(4)
+          );
+        });
+        dot.addEventListener("mouseleave", hideTooltip);
+        svg.appendChild(dot);
+      }
+
+      const item = document.createElement("span");
+      item.className = "legend-item";
+      const sw = document.createElement("span");
+      sw.className = "legend-dot";
+      sw.style.background = color;
+      const lbl = document.createElement("span");
+      lbl.textContent = key;
+      item.appendChild(sw);
+      item.appendChild(lbl);
+      legend.appendChild(item);
+    }
+
+    box.appendChild(svg);
+  }
+
+  // --- (c) Inspected Run Telemetry ---
+  function renderSingleTelemetryChart(containerId, steps, field, color, yFmt, label) {
+    const box = document.getElementById(containerId);
+    box.innerHTML = "";
+    const pts = [];
+    for (const s of steps) {
+      if (isNum(s.step) && isNum(s[field])) {
+        pts.push({ x: s.step, y: s[field] });
+      }
+    }
+    if (pts.length === 0) {
+      box.innerHTML = '<div class="empty-state">No ' + escapeHtml(label) + " data</div>";
+      return;
+    }
+
+    const dPts = downsample(pts, 220);
+    let xMin = Infinity, xMax = -Infinity;
+    let yMin = Infinity, yMax = -Infinity;
+    for (const p of dPts) {
+      if (p.x < xMin) xMin = p.x;
+      if (p.x > xMax) xMax = p.x;
+      if (p.y < yMin) yMin = p.y;
+      if (p.y > yMax) yMax = p.y;
+    }
+    if (xMin === xMax) {
+      const dx = Math.abs(xMin) * 0.1 || 1;
+      xMin -= dx;
+      xMax += dx;
+    }
+    if (yMin === yMax) {
+      const dy = Math.abs(yMin) * 0.1 || 1e-6;
+      yMin -= dy;
+      yMax += dy;
+    } else {
+      const yp = (yMax - yMin) * 0.08;
+      yMin -= yp;
+      yMax += yp;
+    }
+
+    const w = Math.max(320, Math.floor(box.clientWidth) || 440), h = 210;
+    const pad = { l: 56, r: 12, t: 12, b: 30 };
+    const xMap = x => pad.l + ((x - xMin) / (xMax - xMin)) * (w - pad.l - pad.r);
+    const yMap = y => h - pad.b - ((y - yMin) / (yMax - yMin)) * (h - pad.t - pad.b);
+
+    const svg = svgEl("svg", { class: "chart-svg", viewBox: "0 0 " + w + " " + h, width: w, height: h });
+    renderAxes(svg, {
+      w, h, pad,
+      xTicks: makeTicks(xMin, xMax, 4),
+      yTicks: makeTicks(yMin, yMax, 4),
+      xMap, yMap,
+      xFmt: v => fmtCompact(v),
+      yFmt,
+      xLabel: "Step",
+      yLabel: ""
+    });
+
+    if (dPts.length > 1) {
+      const dPath = dPts.map((p, i) =>
+        (i === 0 ? "M" : "L") + xMap(p.x).toFixed(1) + " " + yMap(p.y).toFixed(1)
+      ).join(" ");
+      svg.appendChild(svgEl("path", {
+        d: dPath, fill: "none", stroke: color, "stroke-width": 2
+      }));
+    } else {
+      const p = dPts[0];
+      svg.appendChild(svgEl("circle", {
+        cx: xMap(p.x), cy: yMap(p.y), r: 4, fill: color, stroke: "#0a0e17", "stroke-width": 1.5
+      }));
+    }
+
+    const hoverDot = svgEl("circle", { r: 4, fill: color, stroke: "#0a0e17", "stroke-width": 1.5, visibility: "hidden" });
+    svg.appendChild(hoverDot);
+
+    svg.addEventListener("mousemove", evt => {
+      const rect = svg.getBoundingClientRect();
+      const sx = ((evt.clientX - rect.left) / rect.width) * w;
+      if (sx < pad.l || sx > w - pad.r) {
+        hoverDot.setAttribute("visibility", "hidden");
+        hideTooltip();
+        return;
+      }
+      const xTarget = xMin + ((sx - pad.l) / (w - pad.l - pad.r)) * (xMax - xMin);
+      let best = dPts[0], bestDist = Infinity;
+      for (const p of dPts) {
+        const d = Math.abs(p.x - xTarget);
+        if (d < bestDist) { bestDist = d; best = p; }
+      }
+      hoverDot.setAttribute("cx", xMap(best.x));
+      hoverDot.setAttribute("cy", yMap(best.y));
+      hoverDot.setAttribute("visibility", "visible");
+      showTooltip(evt, label + ": " + yFmt(best.y) + "\nStep: " + best.x);
+    });
+    svg.addEventListener("mouseleave", () => {
+      hoverDot.setAttribute("visibility", "hidden");
+      hideTooltip();
+    });
+
+    box.appendChild(svg);
+  }
+
+  function renderInspectedTelemetry() {
+    const titleEl = document.getElementById("inspectedTitle");
+    const badgeEl = document.getElementById("inspectedStatusBadge");
+    const metaEl = document.getElementById("inspectedMeta");
+
+    if (!state.inspectedRunId || !state.runDetails.has(state.inspectedRunId)) {
+      titleEl.textContent = "Inspected Run Telemetry";
+      badgeEl.textContent = "None selected";
+      metaEl.style.display = "none";
+      ["telGradBox", "telLrBox", "telTpsBox"].forEach(id => {
+        document.getElementById(id).innerHTML = '<div class="empty-state">Click a run in the table to inspect telemetry.</div>';
+      });
+      return;
+    }
+
+    const d = state.runDetails.get(state.inspectedRunId).data;
+    const h = d.header || {};
+    const cfg = h.train_config || {};
+    titleEl.textContent = "Inspected Run Telemetry — " + d.run_id;
+    badgeEl.textContent = (d.status || "unknown") + " · " + (d.train_steps ? d.train_steps.length : 0) + " steps";
+
+    const metaItems = [
+      ["Arch", h.arch || "--"],
+      ["Params", fmtCompact(h.n_non_emb_params) + " non-emb / " + fmtCompact(h.n_total_params) + " total"],
+      ["Device", h.cuda_device || cfg.device || "--"],
+      ["Precision", cfg.precision || "--"],
+      ["Batch Tok", fmtCompact(cfg.global_batch_tokens)],
+      ["Seed", cfg.seed !== undefined && cfg.seed !== null ? String(cfg.seed) : "--"],
+      ["PyTorch", h.torch_version || "--"]
+    ];
+    if (d.malformed_lines > 0) {
+      metaItems.push(["Skipped Lines", String(d.malformed_lines)]);
+    }
+    metaEl.innerHTML = metaItems.map(([k, v]) =>
+      "<span>" + escapeHtml(k) + ": <strong>" + escapeHtml(v) + "</strong></span>"
+    ).join("");
+    metaEl.style.display = "flex";
+
+    const steps = d.train_steps || [];
+    renderSingleTelemetryChart("telGradBox", steps, "grad_norm", "#fbbf24", v => fmtSci(v, 2), "Grad Norm");
+    renderSingleTelemetryChart("telLrBox", steps, "lr", "#38bdf8", v => fmtSci(v, 2), "LR");
+    renderSingleTelemetryChart("telTpsBox", steps, "tokens_per_sec", "#34d399", v => fmtCompact(v), "Tokens/s");
+  }
+
+  // --- Provenance & Partitions ---
+  function renderExposure() {
+    const body = document.getElementById("exposureBody");
+    const badge = document.getElementById("exposureRunBadge");
+
+    if (!state.inspectedRunId || !state.runDetails.has(state.inspectedRunId)) {
+      badge.textContent = "--";
+      body.innerHTML = '<div class="empty-state">Select a run to inspect its exposure.json</div>';
+      return;
+    }
+
+    const d = state.runDetails.get(state.inspectedRunId).data;
+    badge.textContent = d.run_id;
+    const exp = d.exposure;
+    if (!exp || typeof exp !== "object" || Array.isArray(exp)) {
+      body.innerHTML = '<div class="empty-state">No exposure.json found for this run.</div>';
+      return;
+    }
+
+    const fullParts = Array.isArray(exp.partitions_full) ? exp.partitions_full : [];
+    const partial = exp.partition_partial;
+    const partialStr = partial && typeof partial === "object"
+      ? JSON.stringify(partial)
+      : (partial !== null && partial !== undefined ? String(partial) : "none");
+
+    const tagsHtml = fullParts.length
+      ? '<div class="part-tags">' + fullParts.slice(0, 40).map(p => '<span class="part-tag">' + escapeHtml(p) + "</span>").join("") +
+        (fullParts.length > 40 ? '<span class="part-tag">+' + (fullParts.length - 40) + " more</span>" : "") + "</div>"
+      : "none";
+
+    body.innerHTML =
+      '<div class="kv-grid">' +
+      '<div class="kv-key">Corpus</div><div class="kv-val">' + escapeHtml(exp.corpus || "--") + "</div>" +
+      '<div class="kv-key">Exposure SHA-256</div><div class="kv-val">' + escapeHtml(exp.exposure_sha256 || "--") + "</div>" +
+      '<div class="kv-key">Total Sequences</div><div class="kv-val">' + escapeHtml(fmtCompact(exp.total_sequences_seen)) + " (" + escapeHtml(exp.total_sequences_seen ?? "--") + ")</div>" +
+      '<div class="kv-key">Total Tokens</div><div class="kv-val">' + escapeHtml(fmtCompact(exp.total_tokens_seen)) + " (" + escapeHtml(exp.total_tokens_seen ?? "--") + ")</div>" +
+      '<div class="kv-key">Full Partitions (' + fullParts.length + ')</div><div class="kv-val">' + tagsHtml + "</div>" +
+      '<div class="kv-key">Partial Partition</div><div class="kv-val">' + escapeHtml(partialStr) + "</div>" +
+      "</div>";
+  }
+
+  function renderPartitions(partitions) {
+    const body = document.getElementById("partitionsBody");
+    const badge = document.getElementById("partitionsStatusBadge");
+    if (!partitions) {
+      badge.textContent = "Unavailable";
+      body.innerHTML = '<div class="empty-state">No build_summary.json configured or found.</div>';
+      return;
+    }
+
+    const corpora = partitions.corpora && typeof partitions.corpora === "object" ? partitions.corpora : {};
+    const corpusNames = Object.keys(corpora).sort();
+    badge.textContent = corpusNames.length + " corpor" + (corpusNames.length === 1 ? "us" : "a");
+
+    let rows = "";
+    for (const name of corpusNames) {
+      const sets = (corpora[name] && corpora[name].sets) || {};
+      const setNames = Object.keys(sets);
+      for (const sName of setNames) {
+        const info = sets[sName] || {};
+        rows +=
+          "<tr>" +
+          "<td>" + escapeHtml(name) + "</td>" +
+          "<td>" + escapeHtml(sName) + "</td>" +
+          '<td class="num">' + escapeHtml(info.num_partitions ?? "--") + "</td>" +
+          '<td class="num">' + escapeHtml(fmtCompact(info.total_sequences)) + "</td>" +
+          '<td class="num">' + escapeHtml(fmtCompact(info.total_tokens)) + "</td>" +
+          "</tr>";
+      }
+    }
+
+    body.innerHTML =
+      '<div class="kv-grid">' +
+      '<div class="kv-key">Val Blocklist SHA</div><div class="kv-val">' + escapeHtml(partitions.val_blocklist_sha256 || "--") + "</div>" +
+      '<div class="kv-key">Blocklist Seqs</div><div class="kv-val">' + escapeHtml(fmtCompact(partitions.val_blocklist_sequences)) + " (" + escapeHtml(partitions.val_blocklist_sequences ?? "--") + ")</div>" +
+      "</div>" +
+      (rows
+        ? '<table class="mini-table"><thead><tr><th>Corpus</th><th>Set</th><th class="num">Partitions</th><th class="num">Sequences</th><th class="num">Tokens</th></tr></thead><tbody>' + rows + "</tbody></table>"
+        : '<div class="empty-state" style="min-height:80px;">No corpora sets listed in build_summary.json</div>');
+  }
+
+  // --- Controls & Polling ---
+  function startPolling() {
+    stopPolling();
+    state.refreshTimer = setInterval(() => {
+      if (state.autoRefresh) refreshAll();
+    }, 5000);
+  }
+  function stopPolling() {
+    if (state.refreshTimer) {
+      clearInterval(state.refreshTimer);
+      state.refreshTimer = null;
+    }
+  }
+
+  document.getElementById("toggleRefreshBtn").addEventListener("click", () => {
+    state.autoRefresh = !state.autoRefresh;
+    const btn = document.getElementById("toggleRefreshBtn");
+    const dot = document.getElementById("statusDot");
+    btn.textContent = state.autoRefresh ? "Pause (5s)" : "Resume (5s)";
+    dot.classList.toggle("paused", !state.autoRefresh);
+  });
+
+  document.getElementById("manualRefreshBtn").addEventListener("click", () => {
+    refreshAll();
+  });
+
+  ["filterGroup", "filterArch", "filterStatus"].forEach(id => {
+    document.getElementById(id).addEventListener("change", evt => {
+      const key = id.replace("filter", "").toLowerCase();
+      state.filters[key] = evt.target.value;
+      const runs = state.overview ? state.overview.runs : [];
+      renderRunsTable(runs);
+      renderLrCalibrationChart(getFilteredRuns(runs));
+    });
+  });
+
+  document.getElementById("filterSearch").addEventListener("input", evt => {
+    state.filters.search = evt.target.value;
+    const runs = state.overview ? state.overview.runs : [];
+    renderRunsTable(runs);
+    renderLrCalibrationChart(getFilteredRuns(runs));
+  });
+
+  document.getElementById("selectVisibleBtn").addEventListener("click", async () => {
+    const runs = getFilteredRuns(state.overview ? state.overview.runs : []);
+    runs.forEach(r => state.selectedRunIds.add(r.run_id));
+    renderRunsTable(state.overview ? state.overview.runs : []);
+    await Promise.all(runs.map(r => fetchRunDetail(r.run_id, r).catch(() => null)));
+    renderLossChart();
+  });
+
+  document.getElementById("clearSelectBtn").addEventListener("click", () => {
+    state.selectedRunIds.clear();
+    renderRunsTable(state.overview ? state.overview.runs : []);
+    renderLossChart();
+  });
+
+  document.getElementById("xScaleLogBtn").addEventListener("click", () => {
+    state.xScale = "log";
+    document.getElementById("xScaleLogBtn").classList.add("active");
+    document.getElementById("xScaleLinBtn").classList.remove("active");
+    renderLossChart();
+  });
+
+  document.getElementById("xScaleLinBtn").addEventListener("click", () => {
+    state.xScale = "linear";
+    document.getElementById("xScaleLinBtn").classList.add("active");
+    document.getElementById("xScaleLogBtn").classList.remove("active");
+    renderLossChart();
+  });
+
+  document.getElementById("showTrainCheck").addEventListener("change", evt => {
+    state.showTrain = evt.target.checked;
+    renderLossChart();
+  });
+
+  document.getElementById("showValCheck").addEventListener("change", evt => {
+    state.showVal = evt.target.checked;
+    renderLossChart();
+  });
+
+  let resizeDebounce = null;
+  function rerenderAllCharts() {
+    const runs = state.overview ? state.overview.runs : [];
+    renderLossChart();
+    renderLrCalibrationChart(getFilteredRuns(runs));
+    renderInspectedTelemetry();
+  }
+  function scheduleChartResize() {
+    if (resizeDebounce) clearTimeout(resizeDebounce);
+    resizeDebounce = setTimeout(rerenderAllCharts, 80);
+  }
+  window.addEventListener("resize", scheduleChartResize);
+  if (typeof ResizeObserver === "function") {
+    const ro = new ResizeObserver(scheduleChartResize);
+    ["lossChartBox", "lrChartBox", "telGradBox", "telLrBox", "telTpsBox"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) ro.observe(el);
+    });
+  }
+
+  refreshAll();
+  startPolling();
+})();
+</script>
+</body>
+</html>
